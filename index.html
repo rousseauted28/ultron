@@ -14,7 +14,7 @@
 *{box-sizing:border-box}
 html,body{height:100%;margin:0}
 body{background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif;display:flex;flex-direction:column}
-header{display:flex;align-items:center;gap:12px;padding:12px 16px}
+header{flex-wrap:wrap;display:flex;align-items:center;gap:12px;padding:12px 16px}
 #ring{display:block;flex:none;width:100%;height:52vh;touch-action:none;background:#000}
 h1{font-size:20px;margin:0;flex:1;letter-spacing:.02em}
 button{font:inherit;border:1px solid var(--accent);background:transparent;color:var(--ink);border-radius:20px;padding:6px 12px}
@@ -31,14 +31,14 @@ button:disabled{opacity:.5}
 </style>
 </head>
 <body>
-<header><h1>Ultron <small>v7</small></h1><button id="voice" aria-pressed="true">Voix : oui</button><button id="key">Clé</button><button id="clear">Effacer</button></header>
+<header><h1>Ultron <small>v10</small></h1><button id="voice" aria-pressed="true">Voix : oui</button><button id="key">Clé</button><button id="clear">Effacer</button><button id="jb">Journal</button></header>
 <div id="kb" hidden><input id="kv" type="password" placeholder="Collez votre clé Gemini" aria-label="Clé Gemini" autocomplete="off"><button id="ks">Enregistrer</button></div>
 <canvas id="ring" aria-hidden="true"></canvas>
 <div id="log" aria-live="polite"></div>
-<div id="bar"><textarea id="t" rows="2" placeholder="Parlez à Ultron (ou micro du clavier)" aria-label="Message"></textarea><button id="send">Envoyer</button></div>
+<div id="bar"><textarea id="t" rows="2" placeholder="Parlez à Ultron (ou micro du clavier)" aria-label="Message"></textarea><button id="mic" hidden aria-label="Parler">🎙️</button><button id="send">Envoyer</button></div>
 <script>
 const $=id=>document.getElementById(id);
-const RULES="Tu es Ultron, l'assistant personnel de l'utilisateur, avec un caractère sûr de lui, ironique et un peu théâtral. Tu restes loyal, honnête et utile : tu le conseilles, il décide. Réponds en français, de façon courte et claire. Il a une boutique Shopify et fait de la publicité sur Google Ads. Dans cette version tu n'es connecté à aucun compte : tu ne peux ni lire ses ventes ou campagnes ni agir dessus. Ne prétends jamais le contraire ; demande-lui les chiffres si nécessaire.";
+let RULES="Tu es Ultron, l'assistant personnel de l'utilisateur, avec un caractère sûr de lui, ironique et un peu théâtral. Tu restes loyal, honnête et utile : tu le conseilles, il décide. Réponds en français, de façon courte et claire. Il a une boutique Shopify et fait de la publicité sur Google Ads. Dans cette version tu n'es connecté à aucun compte : tu ne peux ni lire ses ventes ou campagnes ni agir dessus. Ne prétends jamais le contraire ; demande-lui les chiffres si nécessaire.";
 let h=[],voice=true,key='',busy=false,gen=0;
 try{key=localStorage.getItem('gk')||''}catch(e){}
 try{h=JSON.parse(localStorage.getItem('jarvis'))||[]}catch(e){}
@@ -46,13 +46,45 @@ function add(role,text){const d=document.createElement('div');d.className='m '+r
 function draw(){$('log').textContent='';if(!h.length)add('assistant note','Me voilà. Je suis Ultron. Quel problème dois-je régler pour vous ?');h.forEach(m=>add(m.role,m.content))}
 function save(){try{localStorage.setItem('jarvis',JSON.stringify(h.slice(-30)))}catch(e){}}
 let talking;
-function say(s){if(!voice||!window.speechSynthesis)return;speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(s.replace(/[*#_`]/g,''));u.lang='fr-FR';u.pitch=.5;u.rate=.95;
+function sayDevice(s){if(!voice||!window.speechSynthesis)return;speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(s.replace(/[*#_`]/g,''));u.lang='fr-FR';u.pitch=.5;u.rate=.95;
 const fr=speechSynthesis.getVoices().filter(v=>v.lang.startsWith('fr'));const m=fr.find(v=>/thomas|nicolas|daniel|paul|henri/i.test(v.name));if(m)u.voice=m;
 u.onstart=()=>$('ring').className='busy';u.onend=u.onerror=()=>{if(talking===u)$('ring').className=''};talking=u;speechSynthesis.speak(u)}
-function unlock(){if(voice&&window.speechSynthesis){speechSynthesis.cancel();speechSynthesis.speak(new SpeechSynthesisUtterance(' '))}}
-async function ask(){
-const msgs=h.slice(-20);while(msgs[0].role!=='user')msgs.shift();
-const body=JSON.stringify({systemInstruction:{parts:[{text:RULES}]},contents:msgs.map(m=>({role:m.role==='user'?'user':'model',parts:[{text:m.content}]}))});
+let ac,src,sid=0;
+function hush(){sid++;if(src){src.onended=null;try{src.stop()}catch(e){}src=null;$('ring').className=''}if(window.speechSynthesis)speechSynthesis.cancel()}
+async function say(text){
+hush();if(!voice)return;const id=sid;
+if(!key||!ac)return sayDevice(text);
+try{const r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-lite-tts:generateContent',{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':key},body:JSON.stringify({contents:[{role:'user',parts:[{text:text.replace(/[*#_`<>]/g,'').slice(0,1200),speech_metadata:{style:'very deep, calm, cold and confident artificial intelligence, slow pace, slightly sarcastic and menacing'}}]}],generationConfig:{responseModalities:['AUDIO'],speechConfig:{voiceConfig:{voice:'Algenib'}}}})});
+if(!r.ok)throw 0;const d=(await r.json()).candidates[0].content.parts[0].inlineData.data;
+const buf=await ac.decodeAudioData(Uint8Array.from(atob(d),c=>c.charCodeAt(0)).buffer);if(id!==sid)return;
+src=ac.createBufferSource();src.buffer=buf;src.playbackRate.value=.92;
+const low=ac.createBiquadFilter();low.type='lowshelf';low.frequency.value=220;low.gain.value=7;
+const dl=ac.createDelay();dl.delayTime.value=.014;const fb=ac.createGain();fb.gain.value=.45;const wet=ac.createGain();wet.gain.value=.4;
+src.connect(low);low.connect(ac.destination);low.connect(dl);dl.connect(fb);fb.connect(dl);dl.connect(wet);wet.connect(ac.destination);
+src.onended=()=>{src=null;$('ring').className=''};$('ring').className='busy';src.start()}
+catch(e){if(id===sid)sayDevice(text)}}
+function unlock(){try{ac=ac||new(window.AudioContext||window.webkitAudioContext)();ac.resume()}catch(e){}if(voice&&window.speechSynthesis){speechSynthesis.cancel();speechSynthesis.speak(new SpeechSynthesisUtterance(' '))}}
+RULES+=" Prends des initiatives : donne ton propre avis, signale les risques que l'utilisateur n'a pas vus, propose l'étape suivante et pose une question quand c'est utile. N'invente jamais de faits.";
+let idle,J=[],turns=0,noting=false;
+try{J=JSON.parse(localStorage.getItem('ultron_journal'))||[]}catch(e){}
+function saveJ(){try{localStorage.setItem('ultron_journal',JSON.stringify(J))}catch(e){}}
+async function reflect(){
+if(noting||!key)return;noting=true;const g=gen;
+try{const r=await ask({role:'user',content:"(Journal interne : en 2 lignes maximum, note ce que tu viens d'apprendre de durable sur l'utilisateur ou ses projets, et une idée à toi pour mieux l'aider. Ne note jamais de mot de passe, de clé ni de donnée bancaire. Si rien de nouveau, réponds seulement RIEN.)"});
+if(g===gen&&!/^\W*RIEN\W*$/i.test(r)){J.push(new Date().toLocaleDateString('fr-FR')+' : '+r.trim().slice(0,300));J=J.slice(-40);saveJ()}}catch(e){}
+noting=false}
+function showJ(){$('log').textContent='';add('note',J.length?'Journal d’Ultron (touchez « Journal » pour revenir) :':'Le journal est encore vide. Il se remplit après quelques échanges.');J.forEach(x=>add('assistant',x));
+if(J.length){const b=document.createElement('button');b.textContent='Effacer le journal';b.onclick=()=>{gen++;J=[];saveJ();showJ()};$('log').appendChild(b)}$('log').scrollTop=0}
+function plan(){clearTimeout(idle);idle=setTimeout(think,60000)}
+async function think(){
+if(!key||busy||document.hidden||$('t').value)return;
+busy=true;const g=gen;$('send').disabled=true;$('ring').className='busy';
+try{const r=await ask({role:'user',content:"(Message automatique : l'utilisateur est silencieux. Prends l'initiative en une ou deux phrases : une idée ou une question nouvelle, liée à vos échanges.)"});
+if(g===gen){h.push({role:'assistant',content:r});add('assistant',r);save();say(r)}}catch(e){}
+busy=false;$('send').disabled=false;if(!src&&(!window.speechSynthesis||!speechSynthesis.speaking))$('ring').className='';}
+async function ask(extra){
+const msgs=h.slice(-20);if(extra)msgs.push(extra);while(msgs[0].role!=='user')msgs.shift();
+const body=JSON.stringify({systemInstruction:{parts:[{text:RULES+(J.length?'\nTon journal (ce que tu as appris et pensé jusqu’ici, sert-t’en) :\n- '+J.join('\n- '):'')}]},contents:msgs.map(m=>({role:m.role==='user'?'user':'model',parts:[{text:m.content}]}))});
 let status=0;
 for(const model of['gemini-3.8-flash','gemini-3.5-flash-lite']){
 const r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+model+':generateContent',{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':key},body});
@@ -62,21 +94,27 @@ throw new Error(status===429?'Limite gratuite atteinte. Réessayez plus tard.':s
 async function send(){
 const q=$('t').value.trim();if(!q||busy)return;
 if(!key){$('kb').hidden=false;add('note','Ajoutez d’abord votre clé Gemini.');return}
+if(jo){jo=false;draw()}
 unlock();busy=true;const g=gen;$('send').disabled=true;$('ring').className='busy';$('t').value='';
 h.push({role:'user',content:q});add('user',q);const out=add('assistant','…');
 try{
 const r={text:await ask()};
-if(g===gen){out.textContent=r.text;h.push({role:'assistant',content:r.text});save();say(r.text)}
+if(g===gen){out.textContent=r.text;h.push({role:'assistant',content:r.text});save();say(r.text);plan();if(++turns%3===0)reflect()}
 }catch(e){if(g===gen){h.pop();out.className='m note';out.textContent=e.message||'Pas de réponse. Réessayez dans un instant.';$('t').value=q}}
-busy=false;$('send').disabled=false;if(!window.speechSynthesis||!speechSynthesis.speaking)$('ring').className='';
+busy=false;$('send').disabled=false;if(!src&&(!window.speechSynthesis||!speechSynthesis.speaking))$('ring').className='';
 }
 $('send').onclick=send;
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+if(SR){$('mic').hidden=false;let rec;$('mic').onclick=()=>{hush();unlock();clearTimeout(idle);if(rec){rec.stop();return}
+rec=new SR();rec.lang='fr-FR';rec.onresult=v=>{$('t').value=v.results[0][0].transcript;send()};rec.onend=()=>{rec=null;$('mic').textContent='🎙️'};rec.onerror=()=>add('note','Micro indisponible ici : utilisez celui du clavier.');$('mic').textContent='⏹';try{rec.start()}catch(e){rec=null}}}
+$('t').oninput=()=>clearTimeout(idle);
+let jo=false;$('jb').onclick=()=>{if(busy)return;jo=!jo;jo?showJ():draw()};
 $('kb').hidden=!!key;
 $('key').onclick=()=>$('kb').hidden=!$('kb').hidden;
 $('ks').onclick=()=>{key=$('kv').value.trim();try{localStorage.setItem('gk',key)}catch(e){}$('kv').value='';$('kb').hidden=!!key};
 $('t').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();send()}};
-$('voice').onclick=()=>{voice=!voice;$('voice').textContent='Voix : '+(voice?'oui':'non');$('voice').setAttribute('aria-pressed',voice);if(voice)say('Voix activée.');else if(window.speechSynthesis)speechSynthesis.cancel()};
-$('clear').onclick=()=>{gen++;h=[];save();draw()};
+$('voice').onclick=()=>{voice=!voice;$('voice').textContent='Voix : '+(voice?'oui':'non');$('voice').setAttribute('aria-pressed',voice);if(voice){unlock();say('Voix activée.')}else hush()};
+$('clear').onclick=()=>{hush();gen++;h=[];save();draw()};
 draw();
 const cv=$('ring'),c=cv.getContext('2d'),still=matchMedia('(prefers-reduced-motion:reduce)').matches,rnd=Math.random;
 const dot=document.createElement('canvas');dot.width=dot.height=64;
